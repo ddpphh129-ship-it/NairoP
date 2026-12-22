@@ -1,66 +1,60 @@
+from flask import Flask, request, jsonify
+import requests
 import base64
 import os
-from flask import Flask, jsonify, request
-import requests
 
 app = Flask(__name__)
 
-# Используем актуальную модель Gemini 2.5 Flash через ProxyAPI
+# Используем актуальную модель Gemini через ProxyAPI
 API_URL = "https://proxyapi.ru"
-API_KEY = os.environ.get("API_KEY", "ТВОЙ_КЛЮЧ")
+API_KEY = os.environ.get("API_KEY", "")
 
+@app.route('/', methods=['GET'])
+def home():
+    return "AI Calculator Server is running!"
 
-@app.route("/", methods=["GET"])
-def health_check():
-  return "Server is running!", 200
-
-
-@app.route("/analyze", methods=["POST"])
+@app.route('/analyze', methods=['POST'])
 def analyze_image():
-  # Принимаем картинку либо как файл (multipart), либо как сырые байты (image/jpeg)
-  if "image" in request.files:
-    image_bytes = request.files["image"].read()
-  elif request.data:
-    image_bytes = request.data
-  else:
-    return jsonify({"error": "No image uploaded"}), 400
+    if 'image' not in request.files:
+        return jsonify({"error": "No image uploaded"}), 400
+    
+    file = request.files['image']
+    image_bytes = file.read()
+    image_b64 = base64.b64encode(image_bytes).decode('utf-8')
+    mime_type = file.content_type or "image/jpeg"
 
-  # Кодируем картинку в base64 для передачи в Gemini
-  image_b64 = base64.b64encode(image_bytes).decode("utf-8")
+    headers = {
+        "Authorization": f"Bearer {API_KEY}",
+        "Content-Type": "application/json"
+    }
 
-  headers = {
-      "Authorization": f"Bearer {API_KEY}",
-      "Content-Type": "application/json",
-  }
+    payload = {
+        "contents": [{
+            "parts": [
+                {"text": "Реши задачу на фото. Напиши краткий пошаговый ход решения и итоговый ответ простым текстом."},
+                {
+                    "inline_data": {
+                        "mime_type": mime_type,
+                        "data": image_b64
+                    }
+                }
+            ]
+        }]
+    }
 
-  payload = {
-      "contents": [{
-          "parts": [
-              {
-                  "text": (
-                      "Реши задачу на фото. Напиши только краткий ход решения"
-                      " и итоговый ответ простым текстом, без Markdown и"
-                      " сложного форматирования."
-                  )
-              },
-              {"inline_data": {"mime_type": "image/jpeg", "data": image_b64}},
-          ]
-      }]
-  }
+    try:
+        response = requests.post(API_URL, headers=headers, json=payload, timeout=30)
+        result = response.json()
+        
+        if "candidates" in result:
+            answer = result['candidates'][0]['content']['parts'][0]['text']
+            return jsonify({"answer": answer})
+        else:
+            return jsonify({"error": result}), 500
+            
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
 
-  try:
-    response = requests.post(API_URL, headers=headers, json=payload, timeout=30)
-    result = response.json()
-
-    if response.status_code != 200:
-      return jsonify({"error": result}), response.status_code
-
-    answer = result["candidates"][0]["content"]["parts"][0]["text"]
-    return jsonify({"answer": answer})
-  except Exception as e:
-    return jsonify({"error": str(e)}), 500
-
-
-if __name__ == "__main__":
-  port = int(os.environ.get("PORT", 5000))
-  app.run(host="0.0.0.0", port=port)
+if __name__ == '__main__':
+    port = int(os.environ.get("PORT", 5000))
+    app.run(host='0.0.0.0', port=port)
